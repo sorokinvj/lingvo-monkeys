@@ -57,3 +57,19 @@ jobs:
             echo "$path -> $code"
             [ "$code" = "200" ] || exit 1
           done
+
+  # After a production deploy, CheckMyApp uses lingvomonkeys.com as a real
+  # visitor would and walks the app's saved scenarios (team of
+  # sorokinvj+lingvomonkeys@gmail.com, app cmxn925g70001zh1qtd2hzysp).
+  check-release:
+    needs: build-deploy
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: sorokinvj/checkmyapp-action@v1
+        with:
+          api-key: ${{ secrets.CHECKMYAPP_API_KEY }}
+          app-id: cmxn925g70001zh1qtd2hzysp
+          notes: ${{ github.event.head_commit.message }}
+          timeout-minutes: 45
