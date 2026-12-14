@@ -39,6 +39,10 @@ export const Header: FC = () => {
       href: '/upload',
       enabled: !!user,
     },
+    forest: {
+      title: 'Лес',
+      href: '/forest',
+    },
     faq: {
       title: 'FAQ',
       href: '/f-a-q',
