@@ -1,8 +1,18 @@
 name: Cloudflare
 
 # Production runs on Cloudflare Workers (OpenNext) since 2026-11-12; Vercel is
-# retired. Pull requests are built to catch breakage; main is built and deployed
-# to the `lingvo-monkeys` Worker (lingvomonkeys.com).
+# retired.
+#
+#   main          → build → deploy to the `lingvo-monkeys` Worker (lingvomonkeys.com)
+#   pull request  → build → upload a version that takes no traffic, at its own
+#                   *.workers.dev preview address
+#
+# Both are recorded as GitHub Deployments (environments `Production` and
+# `Preview`). CheckMyApp listens to those records: Mender, its coding agent,
+# proves a fix on the pull request's preview and again on the live site.
+#
+# A preview uses the production Worker's bindings and secrets, so it reads and
+# writes the production Supabase project.
 #
 # Build-time (inlined into the client bundle, public by design):
 #   vars.NEXT_PUBLIC_SUPABASE_URL, vars.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -20,6 +30,7 @@ concurrency:
 
 permissions:
   contents: read
+  deployments: write
 
 jobs:
   build-deploy:
@@ -29,8 +40,31 @@ jobs:
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       NEXT_TELEMETRY_DISABLED: '1'
+      CLOUDFLARE_ACCOUNT_ID: 491c314890616555d6f741f1c8d57232
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # The pull request's own commit, not GitHub's synthetic merge commit.
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # production | preview | none (a fork's pull request has no secrets: build only)
+      TARGET: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'production' || github.event.pull_request.head.repo.full_name == github.repository && 'preview' || 'none' }}
     steps:
+      - name: Open a GitHub deployment
+        id: deployment
+        if: env.TARGET != 'none'
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = production ]; then name=Production; prod=true; else name=Preview; prod=false; fi
+          id=$(jq -n --arg ref "$SHA" --arg env "$name" --argjson prod "$prod" \
+            '{ref:$ref, environment:$env, auto_merge:false, required_contexts:[],
+              production_environment:$prod, transient_environment:($prod | not)}' \
+            | gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" \
+            -f state=in_progress -f log_url="$RUN_URL" -F auto_inactive=false > /dev/null
+
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
 
       - uses: actions/setup-node@v4
         with:
@@ -42,34 +76,56 @@ jobs:
       - name: Build (OpenNext)
         run: yarn cf:build
 
-      - name: Deploy
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Deploy to production
+        if: env.TARGET == 'production'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 491c314890616555d6f741f1c8d57232
         run: npx opennextjs-cloudflare deploy
 
+      - name: Upload the preview
+        id: preview
+        if: env.TARGET == 'preview'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler.ndjson
+        run: |
+          set -euo pipefail
+          npx opennextjs-cloudflare upload --preview-alias "pr-${{ github.event.pull_request.number }}"
+          # One address per push: it keeps showing this commit after the next one.
+          url=$(jq -er 'select(.type == "version-upload") | .preview_url' "$WRANGLER_OUTPUT_FILE_PATH")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Preview: $url" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Smoke check
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: env.TARGET != 'none'
+        env:
+          BASE: ${{ steps.preview.outputs.url || 'https://lingvo-monkeys.frosty-fog-32a2.workers.dev' }}
         run: |
           for path in / /api/collection; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "https://lingvo-monkeys.frosty-fog-32a2.workers.dev$path")
-            echo "$path -> $code"
+            for i in 1 2 3 4 5 6; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$BASE$path" || true)
+              echo "$BASE$path -> $code"
+              [ "$code" = "200" ] && break
+              sleep 5
+            done
             [ "$code" = "200" ] || exit 1
           done
 
-  # After a production deploy, CheckMyApp uses lingvomonkeys.com as a real
-  # visitor would and walks the app's saved scenarios (team of
-  # sorokinvj+lingvomonkeys@gmail.com, app cmxn925g70001zh1qtd2hzysp).
-  check-release:
-    needs: build-deploy
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    steps:
-      - uses: sorokinvj/checkmyapp-action@v1
-        with:
-          api-key: ${{ secrets.CHECKMYAPP_API_KEY }}
-          app-id: cmxn925g70001zh1qtd2hzysp
-          notes: ${{ github.event.head_commit.message }}
-          timeout-minutes: 45
+      - name: Close the GitHub deployment
+        if: always() && steps.deployment.outputs.id
+        env:
+          ID: ${{ steps.deployment.outputs.id }}
+          URL: ${{ steps.preview.outputs.url || 'https://lingvomonkeys.com' }}
+          STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          case "$STATUS" in
+            success) state=success ;;
+            cancelled) state=error ;;
+            *) state=failure ;;
+          esac
+          extra=()
+          [ "$state" = success ] && extra+=(-f environment_url="$URL")
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" \
+            -f state="$state" -f log_url="$RUN_URL" -F auto_inactive=false "${extra[@]}" \
+            --jq '"\(.environment): \(.state) \(.environment_url // "")"'
