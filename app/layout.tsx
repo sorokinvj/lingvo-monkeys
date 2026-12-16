@@ -1,4 +1,11 @@
-import { roboto, oswald } from '@/lib/fonts';
+// Fonts come from npm, not next/font/google: Google sometimes answers with a
+// font address next/font cannot read, and the build fails at random.
+import '@fontsource/roboto/300.css';
+import '@fontsource/roboto/400.css';
+import '@fontsource/roboto/700.css';
+import '@fontsource/oswald/300.css';
+import '@fontsource/oswald/400.css';
+import '@fontsource/oswald/600.css';
 import './globals.css';
 import Providers from './providers';
 import { Header } from '@/components/header';
@@ -45,9 +52,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning className="light">
-      <body
-        className={`${roboto.variable} ${oswald.variable} bg-white text-black`}
-      >
+      <body className="bg-white text-black">
         <Providers>
           {children}
           <Suspense fallback={<div />}>
