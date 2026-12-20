@@ -20,14 +20,19 @@ export function Hero() {
               height={305}
             />
           </h1>
-          <button className="absolute bottom-16 right-0 left-0 font-heading text-3xl uppercase underline hover:text-blue-600">
-            Начать
-            <br className="md:hidden" /> обезьянничать
-          </button>
+          <Link
+            href="/sign-up"
+            className="absolute bottom-16 right-0 left-0 z-20"
+          >
+            <button className="w-full font-heading text-3xl uppercase underline hover:text-blue-600">
+              Начать
+              <br className="md:hidden" /> обезьянничать
+            </button>
+          </Link>
           <Image
             src="/landing/21Jan_Top Button MOBILE.png"
             alt="Hand"
-            className="relative z-10 w-full mt-2"
+            className="relative z-10 w-full mt-2 pointer-events-none"
             width={1408}
             height={1154}
             priority
