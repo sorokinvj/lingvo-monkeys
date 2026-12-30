@@ -42,9 +42,9 @@ export async function GET(request: Request) {
   // Exchange code for session (standard scenario)
   if (code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-    console.log('exchangeCodeForSession', data, error);
 
     if (error) {
+      console.error('exchangeCodeForSession failed:', error.message);
       // If there's an error exchanging the code, redirect with error
       if (redirectTo) {
         const errorUrl = new URL(`${origin}${redirectTo}`);

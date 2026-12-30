@@ -2,6 +2,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { createClient as createClientBase } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import { SUPABASE_COOKIE } from './cookie';
 
 type ClientOptions = {
   useServiceRole?: boolean;
@@ -42,6 +43,7 @@ export const createClient = (options?: ClientOptions) => {
     process.env.NEXT_PUBLIC_SUPABASE_URL,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     {
+      cookieOptions: SUPABASE_COOKIE,
       cookies: {
         async getAll() {
           const cookieStore = await cookies();
